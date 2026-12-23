@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Startup script for IndiaTranslate
-# Starts both API and UI servers
+# Starts the web app and its API
 
 echo "🚀 Starting IndiaTranslate..."
 echo ""
@@ -17,27 +17,20 @@ fi
 source venv/bin/activate
 
 # Start API server in background
-echo "📡 Starting API server on port 8000..."
+echo "📡 Starting on port 8000..."
 uvicorn api.main:app --host 0.0.0.0 --port 8000 &
 API_PID=$!
 
-# Wait for API to start
-sleep 3
 
-# Start Streamlit UI
-echo "🎨 Starting UI on port 8501..."
-streamlit run ui/app.py --server.port 8501 &
-UI_PID=$!
 
 echo ""
 echo "✅ IndiaTranslate is running!"
 echo ""
-echo "📡 API: http://localhost:8000"
+echo "Open http://localhost:8000"
 echo "📚 API Docs: http://localhost:8000/docs"
-echo "🎨 UI: http://localhost:8501"
 echo ""
 echo "Press Ctrl+C to stop all servers"
 
 # Wait for interrupt
-trap "kill $API_PID $UI_PID; exit" INT
+trap "kill $API_PID; exit" INT
 wait
