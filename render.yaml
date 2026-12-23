@@ -1,21 +1,21 @@
 services:
-  # Backend API Service
+  # Everything, with the NLLB model. Needs a 2 GB plan.
   - type: web
-    name: india-translate-api
-    env: python
+    name: india-translate
+    runtime: python
     region: oregon
-    plan: starter  # Changed from 'free' - Need at least 2GB RAM for NLLB
+    plan: standard
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: USE_NLLB_MODEL
+        value: "true"
+      - key: ENABLE_QUANTIZATION
+        value: "true"
+      - key: MAX_MODELS_IN_MEMORY
+        value: "1"
       - key: LOG_LEVEL
         value: INFO
-      - key: MAX_MODELS_IN_MEMORY
-        value: 1
-      - key: PYTHON_VERSION
-        value: 3.9.16
-      - key: USE_NLLB_MODEL
-        value: true  # High quality translations
-      - key: ENABLE_QUANTIZATION
-        value: true  # Reduce memory usage
