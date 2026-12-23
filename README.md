@@ -1,123 +1,90 @@
-# 🌐 IndiaTranslate - Production AI Translation System
+# IndiaTranslate
 
-A production-grade multilingual AI translation platform supporting 13+ Indian languages using transformer-based models, optimized for low-resource deployment.
+Learn and translate 13 Indian languages. Short, game-like lessons follow a railway line
+from station to station, and an AI translator turns what you look up into cards you can
+practise.
 
-## ✨ Translation Quality
+**Languages:** Hindi, Bengali, Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam,
+Punjabi, Urdu, Odia, Assamese and Sanskrit, all from English.
 
-**Two Model Options:**
+## What it does
 
-1. **NLLB-200 (Default)** - Google Translate-like quality
-   - Facebook's state-of-the-art multilingual model
-   - Supports 200+ languages with direct translation
-   - Higher accuracy and fluency
-   - Memory: ~1.2 GB
+- **Lessons.** Six stations of three stops for each language. You tap answers, match
+  pairs, build sentences from tiles, type meanings and, where the device has a voice for
+  the language, listen. Missed questions come back until you get them right.
+- **Progress.** XP, a daily goal, streaks, stars, and practice built from the words you
+  get wrong most. It is kept in the browser, with no account.
+- **Translator.** Any pair among the 14 languages, with automatic detection. Lesson
+  phrases are answered at once, without the server.
+- **Saved phrases.** Save a translation and practise it as a card.
+- **REST API** with batch translation, rate limiting and generated docs at `/docs`.
 
-2. **MarianMT (Lightweight)** - Fast and efficient
-   - Helsinki-NLP lightweight models
-   - Lower memory footprint
-   - Memory: ~300-500 MB
-
-**Switch models easily:**
-```bash
-python toggle_model.py nllb    # High quality
-python toggle_model.py marian  # Lightweight
-```
-
-## 🎯 Key Features
-
-- **13+ Indian Languages**: Hindi, Bengali, Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam, Punjabi, Urdu, Odia, Assamese, Sanskrit + English
-- **Transformer-Based**: Facebook NLLB-200 or HuggingFace MarianMT
-- **High Quality**: Beam search, length penalty, repetition prevention
-- **Memory-Optimized**: Runs on 512MB-1.5GB RAM depending on model
-- **Smart Routing**: Direct translation with automatic fallback
-- **Auto Language Detection**: Automatic source language identification
-- **Production Ready**: FastAPI backend + Streamlit frontend
-
-## 🏗️ Architecture
-
-```
-├── core/                    # Translation engine
-│   ├── translator.py       # Main translation logic
-│   ├── model_manager.py    # Dynamic model loading
-│   ├── language_detector.py # Auto-detection
-│   └── config.py           # Model configurations
-├── api/                     # FastAPI backend
-│   └── main.py             # REST endpoints
-├── ui/                      # Streamlit frontend
-│   └── app.py              # Web interface
-├── utils/                   # Utilities
-│   ├── memory.py           # Memory optimization
-│   └── logger.py           # Logging
-├── requirements.txt         # Dependencies
-└── render.yaml             # Deployment config
-```
-
-## 🚀 Quick Start
+## Run it
 
 ```bash
-# Install dependencies
 pip install -r requirements.txt
-
-# Run API server
-uvicorn api.main:app --host 0.0.0.0 --port 8000
-
-# Run UI (separate terminal)
-streamlit run ui/app.py --server.port 8501
+uvicorn api.main:app --port 8000
 ```
 
-## 💾 Memory Optimization & Quality Settings
+Open http://localhost:8000. The first translation downloads the model, about 2.5 GB for
+NLLB. For the lessons alone, `pip install fastapi "uvicorn[standard]" pydantic psutil` is enough.
 
-- **Lazy Loading**: Models loaded only when needed
-- **Dynamic Unloading**: Automatic memory cleanup
-- **8-bit Quantization**: Reduces memory by ~50%
-- **Beam Search**: 5 beams for better translation quality
-- **Length Penalty**: Balanced output length
-- **Repetition Prevention**: No repeated phrases
-- **CPU Optimized**: No GPU required
-- **Smart Caching**: LRU cache for frequent pairs
+[DEPLOYMENT.md](DEPLOYMENT.md) covers hosting, memory needs and settings.
 
-## 🌍 Supported Languages
+## How it works
 
-Hindi (hi), Bengali (bn), Tamil (ta), Telugu (te), Marathi (mr), Gujarati (gu), Kannada (kn), Malayalam (ml), Punjabi (pa), Urdu (ur), Odia (or), Assamese (as), Sanskrit (sa), English (en)
+```
+web/                     The app: plain HTML, CSS and JavaScript, no build step
+  js/courses.js          Lesson content for the 13 languages
+  js/engine.js           Lesson rules, answer checking, streaks (no page code)
+  js/ui.js               Saved state, drawings, sound, speech
+  js/lesson.js           Runs a lesson
+  js/screens.js          Map, translator, saved phrases, profile
+api/main.py              FastAPI endpoints; also serves web/
+core/translator.py       Routing, the English bridge, result cache
+core/model_manager.py    Loads and runs NLLB-200 or MarianMT
+core/text_splitter.py    Splits text into sentences and rejoins it
+core/language_detector.py
+ui/app.py                The same web app inside Streamlit
+```
 
-## 📊 Performance
+- **NLLB-200** (600M, distilled) translates any pair directly. If it can't load, or doesn't
+  fit, the lighter **MarianMT** models take over, going through English where needed.
+- Text is translated sentence by sentence, so long texts aren't cut off at the models'
+  512-token limit, and line breaks survive.
+- Hindi, Marathi and Sanskrit share a script, as do Bengali and Assamese. The detector
+  separates them by letters and common words.
 
-- **Memory Usage**: ~400-500 MB
-- **Translation Speed**: 1-3 seconds per sentence
-- **Accuracy**: Comparable to commercial APIs
-- **Scalability**: Horizontal scaling ready
-
-## 🔧 Deployment
-
-### Render (Free Tier)
-
-1. Connect GitHub repository
-2. Select "Web Service"
-3. Build Command: `pip install -r requirements.txt`
-4. Start Command: `uvicorn api.main:app --host 0.0.0.0 --port $PORT`
-
-See `DEPLOYMENT.md` for detailed instructions.
-
-## 📝 API Usage
+## API
 
 ```python
 import requests
 
-response = requests.post("http://localhost:8000/translate", json={
+r = requests.post("http://localhost:8000/translate", json={
     "text": "नमस्ते दुनिया",
-    "source_lang": "hi",
-    "target_lang": "en"
+    "target_lang": "en",       # source_lang is detected if left out
 })
-print(response.json()["translated_text"])
+print(r.json()["translated_text"])
 ```
 
-## 🎓 Technical Highlights
+Errors have a `detail` message: 400 for a bad request, 429 over the rate limit, 503 when
+the model can't run on this server.
 
-- **NLP/ML**: Transformer models, quantization, memory optimization
-- **Backend**: FastAPI, async processing, rate limiting
-- **Frontend**: Streamlit, responsive UI, translation history
-- **DevOps**: Production deployment, monitoring, error handling
+## Tests
 
-## 📄 License
+```bash
+pytest                               # engine and API, no downloads
+pytest -m integration                # with the real models
+node --test "tests/web/*.test.js"    # lessons and course content
+```
 
-MIT License - See LICENSE file for details
+## Good to know
+
+- The lesson content hasn't been reviewed by native speakers of every language yet.
+  Corrections to `web/js/courses.js` are welcome.
+- NLLB-200 is licensed for non-commercial use only (CC-BY-NC 4.0).
+
+## Licence
+
+The code is MIT, see [LICENSE](LICENSE). The Baloo 2 fonts are under the SIL Open Font
+License, see `web/fonts/OFL.txt`.

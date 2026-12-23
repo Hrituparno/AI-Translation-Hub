@@ -27,6 +27,26 @@ def get_memory_usage() -> Dict[str, float]:
     }
 
 
+def get_memory_limit_mb() -> float:
+    """
+    Memory this process may use, in MB.
+
+    In a container that is the container's limit. psutil alone reports the whole
+    host, which on a 512 MB plan can look like many gigabytes.
+    """
+    limit = psutil.virtual_memory().total
+    for path in (
+        "/sys/fs/cgroup/memory.max",  # cgroup v2
+        "/sys/fs/cgroup/memory/memory.limit_in_bytes",  # cgroup v1
+    ):
+        try:
+            with open(path) as f:
+                limit = min(limit, int(f.read()))
+        except (OSError, ValueError):  # Not in a container, or "max"
+            pass
+    return limit / 1024 / 1024
+
+
 def log_memory_usage(context: str = ""):
     """Log current memory usage with context."""
     stats = get_memory_usage()

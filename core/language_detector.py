@@ -1,158 +1,120 @@
 """
-Lightweight language detection for Indian languages.
-Uses langdetect with fallback mechanisms.
+Language detection for Indian languages, based on writing system.
+
+Most of the supported languages have a script of their own. The exceptions are
+Hindi, Marathi and Sanskrit (all Devanagari) and Bengali and Assamese, which are
+told apart by letters and common words that only one of them uses.
 """
 
 import logging
-from typing import Optional
 import re
-
-try:
-    from langdetect import detect, DetectorFactory
-    DetectorFactory.seed = 0  # For consistent results
-    LANGDETECT_AVAILABLE = True
-except ImportError:
-    LANGDETECT_AVAILABLE = False
-
-from core.config import SUPPORTED_LANGUAGES, LANGUAGE_CODES
+from typing import Dict, Optional
 
 logger = logging.getLogger(__name__)
 
+# Letters and signs only. Digits and the danda (।) are left out because several
+# languages share them.
+SCRIPT_PATTERNS = {
+    "devanagari": re.compile(r"[\u0900-\u0963\u0970-\u097F]"),
+    "bengali": re.compile(r"[\u0980-\u09E3\u09F0-\u09FE]"),
+    "gurmukhi": re.compile(r"[\u0A01-\u0A65\u0A70-\u0A76]"),
+    "gujarati": re.compile(r"[\u0A81-\u0AE3\u0AF9-\u0AFF]"),
+    "odia": re.compile(r"[\u0B01-\u0B63\u0B71-\u0B77]"),
+    "tamil": re.compile(r"[\u0B82-\u0BE5]"),
+    "telugu": re.compile(r"[\u0C00-\u0C63]"),
+    "kannada": re.compile(r"[\u0C80-\u0CE3\u0CF1-\u0CF3]"),
+    "malayalam": re.compile(r"[\u0D00-\u0D63\u0D7A-\u0D7F]"),
+    "arabic": re.compile(r"[\u0620-\u065F\u066E-\u06D3\u06D5-\u06EF\u06FA-\u06FF]"),
+}
+LATIN = re.compile(r"[A-Za-z]")
+
+SCRIPT_LANGUAGE = {
+    "gurmukhi": "pa",
+    "gujarati": "gu",
+    "odia": "or",
+    "tamil": "ta",
+    "telugu": "te",
+    "kannada": "kn",
+    "malayalam": "ml",
+    "arabic": "ur",
+}
+
+# An English sentence that quotes one Hindi word is still English, but a mixed
+# sentence such as Hinglish needs far fewer Indic letters than half.
+MIN_INDIC_SHARE = 0.3
+
+ASSAMESE_LETTERS = re.compile(r"[ৰৱ]")
+
+HINDI_WORDS = set(
+    "है हैं हूँ हूं था थे थी का की के को में से और यह वह नहीं क्या मैं हम आप मेरा मेरी "
+    "मेरे मुझे रहा रही रहे कर एक पर भी तो कहाँ कैसे".split()
+)
+MARATHI_WORDS = set(
+    "आहे आहेत आहात आहेस होता होती होते आणि मी मला माझे माझा माझी तुम्ही तुमचे तुझे आम्ही "
+    "नाही काय कुठे कसे कसा कशी हे ते पाहिजे खूप झाले करा आवडते".split()
+)
+SANSKRIT_WORDS = set(
+    "अस्ति सन्ति अस्मि भवति भवान् भवती अहम् अहं त्वम् त्वं मम तव किम् किं कुत्र कथम् कथं "
+    "च एव इति अपि सः सा तत् एषः एषा यत्र तत्र नमः वयम्".split()
+)
+
 
 class LanguageDetector:
-    """Detect source language with support for Indian languages."""
-    
-    def __init__(self):
-        self.supported_langs = set(SUPPORTED_LANGUAGES)
-        
-        # Script-based detection patterns for Indian languages
-        self.script_patterns = {
-            "hi": re.compile(r'[\u0900-\u097F]'),  # Devanagari (Hindi, Marathi, Sanskrit)
-            "bn": re.compile(r'[\u0980-\u09FF]'),  # Bengali
-            "ta": re.compile(r'[\u0B80-\u0BFF]'),  # Tamil
-            "te": re.compile(r'[\u0C00-\u0C7F]'),  # Telugu
-            "gu": re.compile(r'[\u0A80-\u0AFF]'),  # Gujarati
-            "kn": re.compile(r'[\u0C80-\u0CFF]'),  # Kannada
-            "ml": re.compile(r'[\u0D00-\u0D7F]'),  # Malayalam
-            "pa": re.compile(r'[\u0A00-\u0A7F]'),  # Punjabi (Gurmukhi)
-            "or": re.compile(r'[\u0B00-\u0B7F]'),  # Odia
-            "as": re.compile(r'[\u0980-\u09FF]'),  # Assamese (similar to Bengali)
+    """Detect the language of a text among the supported ones."""
+
+    def _count_scripts(self, text: str) -> Dict[str, int]:
+        counts = {name: len(p.findall(text)) for name, p in SCRIPT_PATTERNS.items()}
+        return {name: n for name, n in counts.items() if n}
+
+    def _devanagari_language(self, text: str) -> str:
+        words = re.findall(r"[\u0900-\u0963\u0970-\u097F]+", text)
+        scores = {
+            "hi": sum(w in HINDI_WORDS for w in words),
+            "mr": sum(w in MARATHI_WORDS for w in words)
+            + sum("ळ" in w for w in words),
+            "sa": sum(w in SANSKRIT_WORDS for w in words)
+            + sum(w.endswith(("ः", "म्")) for w in words),
         }
-        
-        # Urdu uses Arabic script
-        self.script_patterns["ur"] = re.compile(r'[\u0600-\u06FF]')
-    
+        best = max(scores, key=scores.get)  # Hindi wins ties, as the most common
+        return best if scores[best] > scores["hi"] else "hi"
+
     def detect_by_script(self, text: str) -> Optional[str]:
-        """
-        Detect language based on Unicode script ranges.
-        More reliable for Indian languages than langdetect.
-        """
-        # Count characters matching each script
-        script_scores = {}
-        
-        for lang, pattern in self.script_patterns.items():
-            matches = len(pattern.findall(text))
-            if matches > 0:
-                script_scores[lang] = matches
-        
-        if script_scores:
-            # Return language with most matching characters
-            detected = max(script_scores, key=script_scores.get)
-            logger.info(f"Script-based detection: {detected}")
-            return detected
-        
-        return None
-    
-    def detect_by_langdetect(self, text: str) -> Optional[str]:
-        """Detect language using langdetect library."""
-        if not LANGDETECT_AVAILABLE:
+        """Return the language of the main Indic script, or None if there is none."""
+        counts = self._count_scripts(text)
+        if not counts:
             return None
-        
-        try:
-            detected = detect(text)
-            
-            # Map langdetect codes to our codes
-            lang_map = {
-                "hi": "hi",
-                "bn": "bn",
-                "ta": "ta",
-                "te": "te",
-                "mr": "mr",
-                "gu": "gu",
-                "kn": "kn",
-                "ml": "ml",
-                "pa": "pa",
-                "ur": "ur",
-                "or": "or",
-                "en": "en"
-            }
-            
-            mapped = lang_map.get(detected)
-            if mapped and mapped in self.supported_langs:
-                logger.info(f"Langdetect detection: {mapped}")
-                return mapped
-                
-        except Exception as e:
-            logger.warning(f"Langdetect failed: {e}")
-        
-        return None
-    
+
+        latin = len(LATIN.findall(text))
+        indic = sum(counts.values())
+        if indic / (indic + latin) < MIN_INDIC_SHARE:
+            return None
+
+        script = max(counts, key=counts.get)
+        if script == "devanagari":
+            return self._devanagari_language(text)
+        if script == "bengali":
+            return "as" if ASSAMESE_LETTERS.search(text) else "bn"
+        return SCRIPT_LANGUAGE[script]
+
     def detect_hinglish(self, text: str) -> bool:
-        """
-        Detect if text is Hinglish (Hindi-English mix).
-        Returns True if text contains both Latin and Devanagari scripts.
-        """
-        has_latin = bool(re.search(r'[a-zA-Z]', text))
-        has_devanagari = bool(self.script_patterns["hi"].search(text))
-        
-        return has_latin and has_devanagari
-    
+        """True if the text mixes Hindi in Devanagari with Latin-script words."""
+        return bool(LATIN.search(text)) and self.detect_by_script(text) == "hi"
+
     def detect(self, text: str, default: str = "en") -> str:
-        """
-        Detect language with multiple fallback strategies.
-        
-        Args:
-            text: Input text to detect
-            default: Default language if detection fails
-            
-        Returns:
-            Detected language code
-        """
+        """Return a supported language code, or ``default`` if nothing matches."""
         if not text or not text.strip():
             return default
-        
-        # Check for Hinglish
-        if self.detect_hinglish(text):
-            logger.info("Detected Hinglish - treating as Hindi")
-            return "hi"
-        
-        # Try script-based detection first (more reliable for Indian languages)
-        script_lang = self.detect_by_script(text)
-        if script_lang:
-            return script_lang
-        
-        # Fallback to langdetect
-        langdetect_lang = self.detect_by_langdetect(text)
-        if langdetect_lang:
-            return langdetect_lang
-        
-        # Check if text is primarily English (Latin script)
-        if re.search(r'[a-zA-Z]', text):
-            logger.info("Detected Latin script - defaulting to English")
-            return "en"
-        
-        logger.warning(f"Could not detect language, using default: {default}")
-        return default
-    
+        detected = self.detect_by_script(text)
+        if detected:
+            return detected
+        return "en" if LATIN.search(text) else default
+
     def get_language_info(self, text: str) -> dict:
         """Get detailed language detection information."""
-        detected = self.detect(text)
-        is_hinglish = self.detect_hinglish(text)
-        
         return {
-            "detected_language": detected,
-            "is_hinglish": is_hinglish,
-            "confidence": "high" if self.detect_by_script(text) else "medium"
+            "detected_language": self.detect(text),
+            "is_hinglish": self.detect_hinglish(text),
+            "confidence": "high" if self.detect_by_script(text) else "medium",
         }
 
 

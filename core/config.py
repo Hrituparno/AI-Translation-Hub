@@ -1,7 +1,27 @@
 """
 Configuration for translation models and language mappings.
-Optimized for low-memory environments using lightweight MarianMT models.
+
+Every setting below that calls an ``_env`` helper can be overridden with an
+environment variable of the same name, which is how render.yaml configures it.
 """
+
+import os
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _env_int(name: str, default: int) -> int:
+    value = os.getenv(name)
+    try:
+        return int(value) if value and value.strip() else default
+    except ValueError:
+        return default
+
 
 # Language code mappings
 LANGUAGE_CODES = {
@@ -26,7 +46,8 @@ LANGUAGE_NAMES = {v: k.title() for k, v in LANGUAGE_CODES.items()}
 # Translation model configuration
 # Using Facebook's NLLB-200 distilled model for better quality
 # This is a 600M parameter model that supports 200+ languages including all Indian languages
-USE_NLLB_MODEL = True  # Set to False to use MarianMT models
+DEFAULT_USE_NLLB = True  # Changed by toggle_model.py
+USE_NLLB_MODEL = _env_bool("USE_NLLB_MODEL", DEFAULT_USE_NLLB)
 
 # NLLB language codes (different from ISO codes)
 NLLB_LANG_CODES = {
@@ -49,67 +70,93 @@ NLLB_LANG_CODES = {
 # NLLB model (better quality, supports all languages directly)
 NLLB_MODEL_NAME = "facebook/nllb-200-distilled-600M"
 
-# Lightweight MarianMT models from Helsinki-NLP (fallback)
-# These are small, efficient models suitable for CPU and low memory
+# Lightweight MarianMT models from Helsinki-NLP.
+# Not every language has its own model: Tamil, Telugu and Kannada share the
+# Dravidian (dra) models, and several others share the Indic (inc) ones.
 MODEL_MAPPINGS = {
-    # Indian languages to English (most critical)
     ("hi", "en"): "Helsinki-NLP/opus-mt-hi-en",
     ("bn", "en"): "Helsinki-NLP/opus-mt-bn-en",
-    ("ta", "en"): "Helsinki-NLP/opus-mt-ta-en",
-    ("te", "en"): "Helsinki-NLP/opus-mt-te-en",
     ("mr", "en"): "Helsinki-NLP/opus-mt-mr-en",
-    ("gu", "en"): "Helsinki-NLP/opus-mt-gu-en",
     ("ur", "en"): "Helsinki-NLP/opus-mt-ur-en",
-    
-    # English to Indian languages
+    ("pa", "en"): "Helsinki-NLP/opus-mt-pa-en",
+    ("ml", "en"): "Helsinki-NLP/opus-mt-ml-en",
+    ("ta", "en"): "Helsinki-NLP/opus-mt-dra-en",
+    ("te", "en"): "Helsinki-NLP/opus-mt-dra-en",
+    ("kn", "en"): "Helsinki-NLP/opus-mt-dra-en",
+    ("gu", "en"): "Helsinki-NLP/opus-mt-inc-en",
+    ("or", "en"): "Helsinki-NLP/opus-mt-inc-en",
+    ("as", "en"): "Helsinki-NLP/opus-mt-inc-en",
+    ("sa", "en"): "Helsinki-NLP/opus-mt-inc-en",
+
     ("en", "hi"): "Helsinki-NLP/opus-mt-en-hi",
-    ("en", "bn"): "Helsinki-NLP/opus-mt-en-bn",
-    ("en", "ta"): "Helsinki-NLP/opus-mt-en-ta",
-    ("en", "te"): "Helsinki-NLP/opus-mt-en-te",
     ("en", "mr"): "Helsinki-NLP/opus-mt-en-mr",
-    ("en", "gu"): "Helsinki-NLP/opus-mt-en-gu",
     ("en", "ur"): "Helsinki-NLP/opus-mt-en-ur",
-    
-    # Grouped models for languages without direct pairs
-    ("ml", "en"): "Helsinki-NLP/opus-mt-mul-en",  # Multilingual to English
-    ("kn", "en"): "Helsinki-NLP/opus-mt-mul-en",
-    ("pa", "en"): "Helsinki-NLP/opus-mt-mul-en",
-    ("or", "en"): "Helsinki-NLP/opus-mt-mul-en",
-    ("as", "en"): "Helsinki-NLP/opus-mt-mul-en",
-    ("sa", "en"): "Helsinki-NLP/opus-mt-mul-en",
-    
-    ("en", "ml"): "Helsinki-NLP/opus-mt-en-mul",  # English to multilingual
-    ("en", "kn"): "Helsinki-NLP/opus-mt-en-mul",
-    ("en", "pa"): "Helsinki-NLP/opus-mt-en-mul",
-    ("en", "or"): "Helsinki-NLP/opus-mt-en-mul",
-    ("en", "as"): "Helsinki-NLP/opus-mt-en-mul",
-    ("en", "sa"): "Helsinki-NLP/opus-mt-en-mul",
+    ("en", "ta"): "Helsinki-NLP/opus-mt-en-dra",
+    ("en", "te"): "Helsinki-NLP/opus-mt-en-dra",
+    ("en", "kn"): "Helsinki-NLP/opus-mt-en-dra",
+    ("en", "ml"): "Helsinki-NLP/opus-mt-en-dra",
+    ("en", "bn"): "Helsinki-NLP/opus-mt-en-inc",
+    ("en", "gu"): "Helsinki-NLP/opus-mt-en-inc",
+    ("en", "pa"): "Helsinki-NLP/opus-mt-en-inc",
+    ("en", "or"): "Helsinki-NLP/opus-mt-en-inc",
+    ("en", "as"): "Helsinki-NLP/opus-mt-en-inc",
+    ("en", "sa"): "Helsinki-NLP/opus-mt-en-inc",
 }
 
-# Memory optimization settings
-MAX_MODELS_IN_MEMORY = 1  # Keep only 1 model loaded (NLLB is larger)
-MODEL_CACHE_SIZE = 1  # LRU cache size
-MAX_INPUT_LENGTH = 512  # Token limit for memory efficiency
-BATCH_SIZE = 1  # Process one at a time for memory safety
+# Models with several target languages must be told which one to write, by
+# starting the input with a token such as ">>tam<<".
+MARIAN_MULTI_TARGET_MODELS = {
+    "Helsinki-NLP/opus-mt-en-dra",
+    "Helsinki-NLP/opus-mt-en-inc",
+}
+MARIAN_TARGET_TOKENS = {
+    "ta": ">>tam<<",
+    "te": ">>tel<<",
+    "kn": ">>kan<<",
+    "ml": ">>mal<<",
+    "bn": ">>ben<<",
+    "gu": ">>guj<<",
+    "pa": ">>pan_Guru<<",
+    "or": ">>ori<<",
+    "as": ">>asm<<",
+    "sa": ">>san_Deva<<",
+}
 
-# Translation settings
-USE_ENGLISH_BRIDGE = False  # Not needed with NLLB (supports direct translation)
-AUTO_DETECT_LANGUAGE = True  # Enable automatic language detection
-ENABLE_QUANTIZATION = True  # Enable 8-bit quantization for memory efficiency
+# Memory settings
+MAX_MODELS_IN_MEMORY = max(1, _env_int("MAX_MODELS_IN_MEMORY", 1))
+MAX_INPUT_LENGTH = 512  # Tokens per chunk; longer text is split, not cut off
+ENABLE_QUANTIZATION = _env_bool("ENABLE_QUANTIZATION", True)  # 8-bit weights
 
-# Translation quality settings (Google Translate-like)
-NUM_BEAMS = 5  # Beam search width (higher = better quality, slower)
-LENGTH_PENALTY = 1.0  # Length penalty for beam search
-NO_REPEAT_NGRAM_SIZE = 3  # Prevent repetition
-EARLY_STOPPING = True  # Stop when all beams finish
+# Refuse to load a model that would get the server killed for running out of
+# memory. Peak use while loading, in MB, including PyTorch itself.
+CHECK_MEMORY_BEFORE_LOADING = _env_bool("CHECK_MEMORY_BEFORE_LOADING", True)
+NLLB_REQUIRED_MB = 1900
+MARIAN_REQUIRED_MB = 700
+
+# If NLLB fails to load, wait this long before trying it again
+NLLB_RETRY_SECONDS = 60
+
+# Generation settings
+NUM_BEAMS = max(1, _env_int("NUM_BEAMS", 5))  # Higher = better, slower
+LENGTH_PENALTY = 1.0
+NO_REPEAT_NGRAM_SIZE = 3
+EARLY_STOPPING = True
+TRANSLATION_CACHE_SIZE = 256  # Recent results kept in memory
 
 # Logging
-LOG_LEVEL = "INFO"
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 LOG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 
 # API settings
-API_RATE_LIMIT = 100  # Requests per minute
-API_TIMEOUT = 30  # Seconds
+API_RATE_LIMIT = _env_int("API_RATE_LIMIT", 100)  # Translations per minute per client
+MAX_TEXT_LENGTH = 5000  # Characters per text
+MAX_BATCH_SIZE = 50
+ALLOWED_ORIGINS = [
+    o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()
+]
+# Behind a proxy every request seems to come from the proxy, so the client's
+# address has to be read from X-Forwarded-For. Render sets RENDER=true.
+TRUST_PROXY_HEADERS = _env_bool("TRUST_PROXY_HEADERS", _env_bool("RENDER", False))
 
 # Supported languages list
 SUPPORTED_LANGUAGES = list(LANGUAGE_CODES.values())

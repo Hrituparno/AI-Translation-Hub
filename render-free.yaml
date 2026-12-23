@@ -1,21 +1,18 @@
 services:
-  # Backend API Service (Free Tier - Lightweight)
+  # Lessons and phrase translation on the free plan. Its 512 MB is too little for
+  # any of the AI models, so free-text translation is turned off by itself.
   - type: web
-    name: india-translate-api
-    env: python
+    name: india-translate
+    runtime: python
     region: oregon
-    plan: free  # 512 MB RAM
-    buildCommand: pip install -r requirements.txt
+    plan: free
+    buildCommand: pip install fastapi "uvicorn[standard]" pydantic psutil
     startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: USE_NLLB_MODEL
+        value: "false"
       - key: LOG_LEVEL
         value: INFO
-      - key: MAX_MODELS_IN_MEMORY
-        value: 2
-      - key: PYTHON_VERSION
-        value: 3.9.16
-      - key: USE_NLLB_MODEL
-        value: false  # Use lightweight MarianMT for free tier
-      - key: ENABLE_QUANTIZATION
-        value: false

@@ -1,3 +1,5 @@
+> **Written for version 1.** Some of what follows is out of date, including the memory figures. See [README.md](README.md) and [DEPLOYMENT.md](DEPLOYMENT.md).
+
 # 🏗️ System Architecture - IndiaTranslate
 
 ## Overview

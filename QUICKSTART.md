@@ -1,3 +1,5 @@
+> **Written for version 1.** Some of what follows is out of date, including the memory figures. See [README.md](README.md) and [DEPLOYMENT.md](DEPLOYMENT.md).
+
 # ⚡ Quick Start Guide - IndiaTranslate
 
 Get up and running in 5 minutes!

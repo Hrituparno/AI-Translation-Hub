@@ -4,36 +4,21 @@ Centralized logging configuration.
 
 import logging
 import sys
-from core.config import LOG_LEVEL, LOG_FORMAT
+
+from core.config import LOG_FORMAT, LOG_LEVEL
 
 
 def setup_logger(name: str = None) -> logging.Logger:
     """
-    Setup and configure logger.
-    
-    Args:
-        name: Logger name (defaults to root logger)
-        
-    Returns:
-        Configured logger instance
+    Configure logging once, on the root logger, and return the named logger.
+
+    Handlers on both the root and a named logger would print each line twice.
     """
-    logger = logging.getLogger(name)
-    
-    if not logger.handlers:
-        logger.setLevel(getattr(logging, LOG_LEVEL))
-        
-        # Console handler
+    root = logging.getLogger()
+    if not root.handlers:
         handler = logging.StreamHandler(sys.stdout)
-        handler.setLevel(getattr(logging, LOG_LEVEL))
-        
-        # Formatter
-        formatter = logging.Formatter(LOG_FORMAT)
-        handler.setFormatter(formatter)
-        
-        logger.addHandler(handler)
-    
-    return logger
-
-
-# Initialize root logger
-setup_logger()
+        handler.setFormatter(logging.Formatter(LOG_FORMAT))
+        root.addHandler(handler)
+    level = getattr(logging, LOG_LEVEL, None)
+    root.setLevel(level if isinstance(level, int) else logging.INFO)
+    return logging.getLogger(name)

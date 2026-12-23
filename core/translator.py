@@ -1,205 +1,158 @@
 """
-Main translation engine with English-bridge fallback logic.
-Orchestrates model manager and language detector.
+Main translation engine: detects the language, picks a route and caches results.
 """
 
 import logging
-from typing import Optional, Dict, Any
+import threading
+from collections import OrderedDict
+from typing import Any, Dict, List, Optional
 
-from core.model_manager import model_manager
+from core.config import (
+    MODEL_MAPPINGS,
+    NLLB_LANG_CODES,
+    SUPPORTED_LANGUAGES,
+    TRANSLATION_CACHE_SIZE,
+)
 from core.language_detector import language_detector
-from core.config import USE_ENGLISH_BRIDGE, AUTO_DETECT_LANGUAGE, USE_NLLB_MODEL
+from core.model_manager import ModelUnavailableError, Translation, model_manager
 
 logger = logging.getLogger(__name__)
 
 
 class TranslationEngine:
-    """
-    Core translation engine with intelligent routing.
-    Supports direct translation and English-bridge fallback.
-    """
-    
+    """Translates directly where a model allows it, and through English otherwise."""
+
     def __init__(self):
         self.model_manager = model_manager
         self.language_detector = language_detector
-    
+        self._cache: "OrderedDict[tuple, Translation]" = OrderedDict()
+        self._cache_lock = threading.Lock()
+
     def translate(
         self,
         text: str,
         source_lang: Optional[str] = None,
         target_lang: str = "en",
-        auto_detect: bool = True
+        auto_detect: bool = True,
     ) -> Dict[str, Any]:
         """
-        Translate text with automatic language detection and fallback.
-        
+        Translate text.
+
         Args:
-            text: Input text to translate
+            text: Input text
             source_lang: Source language code (auto-detected if None)
             target_lang: Target language code
-            auto_detect: Enable automatic language detection
-            
+            auto_detect: Detect the source language when it isn't given
+
         Returns:
-            Dictionary with translation results and metadata
+            Dictionary with ``success``, ``translated_text``, ``source_lang``,
+            ``target_lang``, ``method`` and, on failure, ``error`` and
+            ``error_code``: "invalid_input", "unsupported_pair" or "unavailable".
         """
-        if not text or not text.strip():
-            return {
-                "success": False,
-                "error": "Empty input text",
-                "translated_text": None
-            }
-        
-        # Auto-detect source language if not provided
-        if not source_lang and auto_detect and AUTO_DETECT_LANGUAGE:
-            source_lang = self.language_detector.detect(text)
-            logger.info(f"Auto-detected source language: {source_lang}")
-        elif not source_lang:
-            source_lang = "en"  # Default to English
-        
-        # Check if source and target are the same
-        if source_lang == target_lang:
-            return {
-                "success": True,
-                "translated_text": text,
-                "source_lang": source_lang,
-                "target_lang": target_lang,
-                "method": "no_translation_needed"
-            }
-        
-        # Try direct translation first
-        translated = self._translate_direct(text, source_lang, target_lang)
-        
-        if translated:
-            method = "nllb" if USE_NLLB_MODEL else "direct"
-            return {
-                "success": True,
-                "translated_text": translated,
-                "source_lang": source_lang,
-                "target_lang": target_lang,
-                "method": method
-            }
-        
-        # Fallback to English bridge if enabled (only for MarianMT)
-        if USE_ENGLISH_BRIDGE and not USE_NLLB_MODEL and source_lang != "en" and target_lang != "en":
-            logger.info(f"Attempting English-bridge translation: {source_lang} -> en -> {target_lang}")
-            translated = self._translate_via_english(text, source_lang, target_lang)
-            
-            if translated:
-                return {
-                    "success": True,
-                    "translated_text": translated,
-                    "source_lang": source_lang,
-                    "target_lang": target_lang,
-                    "method": "english_bridge"
-                }
-        
-        # Translation failed
-        return {
+        result = {
             "success": False,
-            "error": f"No translation model available for {source_lang} -> {target_lang}",
             "translated_text": None,
             "source_lang": source_lang,
-            "target_lang": target_lang
+            "target_lang": target_lang,
+            "method": None,
         }
-    
-    def _translate_direct(
-        self,
-        text: str,
-        source_lang: str,
-        target_lang: str
-    ) -> Optional[str]:
-        """Attempt direct translation between language pair."""
+
+        if not text or not text.strip():
+            return {**result, "error": "Enter some text to translate.",
+                    "error_code": "invalid_input"}
+        for code in (source_lang, target_lang):
+            if code and code not in SUPPORTED_LANGUAGES:
+                return {**result, "error": f"Unsupported language code: {code}",
+                        "error_code": "invalid_input"}
+
+        if not source_lang:
+            source_lang = self.language_detector.detect(text) if auto_detect else "en"
+            result["source_lang"] = source_lang
+
+        if source_lang == target_lang:
+            return {**result, "success": True, "translated_text": text,
+                    "method": "no_translation_needed"}
+
         try:
-            return self.model_manager.translate(text, source_lang, target_lang)
-        except Exception as e:
-            logger.error(f"Direct translation failed: {e}")
+            translation = self._translate_cached(text, source_lang, target_lang)
+        except ModelUnavailableError as e:
+            return {**result, "error": str(e), "error_code": "unavailable"}
+
+        if translation is None or not translation.text:
+            return {
+                **result,
+                "error": f"No translation for {source_lang} -> {target_lang}",
+                "error_code": "unsupported_pair",
+            }
+        return {**result, "success": True, "translated_text": translation.text,
+                "method": translation.method}
+
+    def _translate_cached(
+        self, text: str, source_lang: str, target_lang: str
+    ) -> Optional[Translation]:
+        key = (text, source_lang, target_lang)
+        with self._cache_lock:
+            if key in self._cache:
+                self._cache.move_to_end(key)
+                return self._cache[key]
+
+        translation = self._translate_routed(text, source_lang, target_lang)
+
+        if translation and translation.text:
+            with self._cache_lock:
+                self._cache[key] = translation
+                while len(self._cache) > TRANSLATION_CACHE_SIZE:
+                    self._cache.popitem(last=False)
+        return translation
+
+    def _translate_routed(
+        self, text: str, source_lang: str, target_lang: str
+    ) -> Optional[Translation]:
+        direct = self.model_manager.translate(text, source_lang, target_lang)
+        if direct or "en" in (source_lang, target_lang):
+            return direct
+
+        # MarianMT only pairs each language with English
+        logger.info("Translating %s -> en -> %s", source_lang, target_lang)
+        english = self.model_manager.translate(text, source_lang, "en")
+        if not english or not english.text:
             return None
-    
-    def _translate_via_english(
-        self,
-        text: str,
-        source_lang: str,
-        target_lang: str
-    ) -> Optional[str]:
-        """
-        Translate via English as pivot language.
-        source_lang -> English -> target_lang
-        """
-        try:
-            # Step 1: Translate to English
-            english_text = self.model_manager.translate(text, source_lang, "en")
-            
-            if not english_text:
-                logger.warning("Failed to translate to English")
-                return None
-            
-            logger.info(f"Intermediate English: {english_text}")
-            
-            # Step 2: Translate from English to target
-            final_text = self.model_manager.translate(english_text, "en", target_lang)
-            
-            return final_text
-            
-        except Exception as e:
-            logger.error(f"English-bridge translation failed: {e}")
-            return None
-    
+        final = self.model_manager.translate(english.text, "en", target_lang)
+        return final and Translation(final.text, "english_bridge")
+
     def batch_translate(
         self,
-        texts: list,
+        texts: List[str],
         source_lang: Optional[str] = None,
-        target_lang: str = "en"
-    ) -> list:
+        target_lang: str = "en",
+    ) -> List[Dict[str, Any]]:
+        """Translate several texts. One failure doesn't affect the others."""
+        return [self.translate(text, source_lang, target_lang) for text in texts]
+
+    def get_supported_pairs(self) -> List[Dict[str, Any]]:
         """
-        Translate multiple texts.
-        
-        Args:
-            texts: List of input texts
-            source_lang: Source language code
-            target_lang: Target language code
-            
-        Returns:
-            List of translation results
+        List every pair that can be translated.
+
+        ``model`` is the MarianMT model for the pair, or None if MarianMT goes
+        through English. NLLB covers all of them directly.
         """
-        results = []
-        
-        for text in texts:
-            result = self.translate(text, source_lang, target_lang)
-            results.append(result)
-        
-        return results
-    
-    def get_supported_pairs(self) -> list:
-        """Get list of supported translation pairs."""
-        from core.config import MODEL_MAPPINGS
-        
-        pairs = []
-        for (src, tgt), model in MODEL_MAPPINGS.items():
-            pairs.append({
-                "source": src,
-                "target": tgt,
-                "model": model
-            })
-        
-        return pairs
-    
+        return [
+            {"source": s, "target": t, "model": MODEL_MAPPINGS.get((s, t))}
+            for s in NLLB_LANG_CODES
+            for t in NLLB_LANG_CODES
+            if s != t
+        ]
+
     def health_check(self) -> Dict[str, Any]:
-        """Check system health and readiness."""
-        try:
-            # Test a simple translation
-            test_result = self.translate("Hello", "en", "hi")
-            
-            return {
-                "status": "healthy" if test_result["success"] else "degraded",
-                "models_loaded": len(self.model_manager.loaded_models),
-                "test_translation": test_result["success"],
-                "memory_stats": self.model_manager.get_memory_stats()
-            }
-        except Exception as e:
-            return {
-                "status": "unhealthy",
-                "error": str(e)
-            }
+        """Report readiness without loading or running a model."""
+        stats = self.model_manager.get_memory_stats()
+        available = self.model_manager.is_available()
+        return {
+            "status": "healthy" if available else "degraded",
+            "translator_available": available,
+            "models_loaded": stats["loaded_models"],
+            "memory_stats": stats,
+        }
 
 
 # Global translation engine instance

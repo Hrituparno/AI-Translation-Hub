@@ -29,7 +29,7 @@ def example_basic_translation():
         )
     
     print(f"Success: {result['success']}")
-    print(f"Input: नमस्ते दुनिया")
+    print("Input: नमस्ते दुनिया")
     print(f"Output: {result['translated_text']}")
     print(f"Method: {result['method']}")
 
@@ -67,8 +67,8 @@ def example_english_bridge():
             target_lang="ta"
         )
     
-    print(f"Hindi → Tamil (via English)")
-    print(f"Input: नमस्ते")
+    print("Hindi → Tamil (via English)")
+    print("Input: नमस्ते")
     print(f"Output: {result['translated_text']}")
     print(f"Method: {result['method']}")
 

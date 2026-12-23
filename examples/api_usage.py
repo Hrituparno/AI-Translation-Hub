@@ -4,7 +4,6 @@ Demonstrates various translation scenarios.
 """
 
 import requests
-import json
 
 # API endpoint (change to your deployed URL)
 API_URL = "http://localhost:8000"
@@ -54,7 +53,7 @@ print("=" * 60)
 print("Example 1: Auto-detect Hindi to English")
 print("=" * 60)
 result = translate_text("नमस्ते दुनिया", target_lang="en")
-print(f"Input: नमस्ते दुनिया")
+print("Input: नमस्ते दुनिया")
 print(f"Output: {result['translated_text']}")
 print(f"Detected: {result['source_lang']} → {result['target_lang']}")
 print(f"Method: {result['method']}")
@@ -65,7 +64,7 @@ print("=" * 60)
 print("Example 2: English to Hindi")
 print("=" * 60)
 result = translate_text("Hello, how are you?", source_lang="en", target_lang="hi")
-print(f"Input: Hello, how are you?")
+print("Input: Hello, how are you?")
 print(f"Output: {result['translated_text']}")
 print(f"Method: {result['method']}")
 print()
@@ -75,7 +74,7 @@ print("=" * 60)
 print("Example 3: Bengali to Tamil (via English bridge)")
 print("=" * 60)
 result = translate_text("হ্যালো বন্ধুরা", source_lang="bn", target_lang="ta")
-print(f"Input: হ্যালো বন্ধুরা")
+print("Input: হ্যালো বন্ধুরা")
 print(f"Output: {result['translated_text']}")
 print(f"Method: {result['method']}")
 print()

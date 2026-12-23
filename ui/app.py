@@ -1,258 +1,79 @@
 """
-Streamlit frontend for IndiaTranslate.
-Clean, responsive UI with translation history.
+Streamlit version of IndiaTranslate.
+
+Shows the same web app as the API server does, packed into a single page. Set
+API_URL (environment variable or Streamlit secret) to the address of the API as
+the visitor's browser sees it.
 """
 
-import streamlit as st
-import requests
-from datetime import datetime
-import sys
+import json
 import os
+import re
+from pathlib import Path
 
-# Add parent directory to path
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+import streamlit as st
 
-# Language configuration (inline to avoid import issues on Streamlit Cloud)
-LANGUAGE_CODES = {
-    "english": "en",
-    "hindi": "hi",
-    "bengali": "bn",
-    "tamil": "ta",
-    "telugu": "te",
-    "marathi": "mr",
-    "gujarati": "gu",
-    "kannada": "kn",
-    "malayalam": "ml",
-    "punjabi": "pa",
-    "urdu": "ur",
-    "odia": "or",
-    "assamese": "as",
-    "sanskrit": "sa"
-}
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+FONT_CDN = "https://cdn.jsdelivr.net/npm/@fontsource-variable/{package}@5.3.1/files/{file}"
 
-LANGUAGE_NAMES = {v: k.title() for k, v in LANGUAGE_CODES.items()}
-SUPPORTED_LANGUAGES = list(LANGUAGE_CODES.values())
 
-# Page configuration
-st.set_page_config(
-    page_title="IndiaTranslate",
-    page_icon="🌐",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
+def _font_url(match: re.Match) -> str:
+    file = match[1]
+    package = re.match(r"(baloo(?:-[a-z]+)?-2)-", file)[1]
+    return f"url({FONT_CDN.format(package=package, file=file)})"
 
-# Custom CSS
-st.markdown("""
-<style>
-    .main-header {
-        font-size: 3rem;
-        font-weight: bold;
-        text-align: center;
-        color: #1f77b4;
-        margin-bottom: 1rem;
-    }
-    .sub-header {
-        text-align: center;
-        color: #666;
-        margin-bottom: 2rem;
-    }
-    .translation-box {
-        background-color: #f0f2f6;
-        padding: 1.5rem;
-        border-radius: 10px;
-        margin: 1rem 0;
-    }
-    .history-item {
-        background-color: #ffffff;
-        padding: 1rem;
-        border-radius: 5px;
-        margin: 0.5rem 0;
-        border-left: 4px solid #1f77b4;
-    }
-</style>
-""", unsafe_allow_html=True)
 
-# Initialize session state
-if 'history' not in st.session_state:
-    st.session_state.history = []
+def build_page(api_url: str) -> str:
+    """Return the web app as one HTML document with nothing left to load but fonts."""
 
-if 'api_url' not in st.session_state:
-    # Get API URL from environment variable or use default
-    st.session_state.api_url = os.getenv("API_URL", "http://localhost:8000")
+    def read(path: str) -> str:
+        return (WEB_DIR / path).read_text(encoding="utf-8")
 
-# Header
-st.markdown('<div class="main-header">🌐 IndiaTranslate</div>', unsafe_allow_html=True)
-st.markdown(
-    '<div class="sub-header">AI-Powered Translation for 13+ Indian Languages</div>',
-    unsafe_allow_html=True
-)
+    def inline_css(match: re.Match) -> str:
+        css = read(match[1])
+        if match[1].startswith("fonts/"):
+            css = re.sub(r"url\(([\w-]+\.woff2)\)", _font_url, css)
+        return f"<style>{css}</style>"
 
-# Sidebar
-with st.sidebar:
-    st.header("⚙️ Settings")
-    
-    # API URL configuration
-    api_url = st.text_input(
-        "API URL",
-        value=st.session_state.api_url,
-        help="Backend API endpoint"
+    page = read("index.html")
+    page = re.sub(r'<link rel="stylesheet" href="([^"]+)">', inline_css, page)
+    page = re.sub(
+        r'<script src="([^"]+)"></script>',
+        lambda m: f"<script>{read(m[1])}</script>",
+        page,
     )
-    st.session_state.api_url = api_url
-    
-    # Auto-detect toggle
-    auto_detect = st.checkbox("Auto-detect source language", value=True)
-    
-    st.divider()
-    
-    # System info
-    st.header("📊 System Info")
-    
-    if st.button("Check Health"):
-        try:
-            response = requests.get(f"{api_url}/health", timeout=5)
-            if response.status_code == 200:
-                health = response.json()
-                st.success(f"Status: {health['status']}")
-                st.info(f"Memory: {health['memory_usage_mb']} MB")
-                st.info(f"Models Loaded: {health['models_loaded']}")
-            else:
-                st.error("API unhealthy")
-        except Exception as e:
-            st.error(f"Cannot connect to API: {e}")
-    
-    st.divider()
-    
-    # Clear history
-    if st.button("Clear History"):
-        st.session_state.history = []
-        st.success("History cleared!")
+    # "<" is escaped so that no value can close the script element
+    setting = json.dumps(api_url).replace("<", "\\u003c")
+    return page.replace("<body>", f"<body><script>window.API_URL = {setting};</script>", 1)
 
-# Main translation interface
-col1, col2 = st.columns(2)
 
-with col1:
-    st.subheader("📝 Input")
-    
-    # Source language selection
-    if not auto_detect:
-        source_lang_name = st.selectbox(
-            "Source Language",
-            options=[LANGUAGE_NAMES.get(code, code) for code in SUPPORTED_LANGUAGES],
-            index=SUPPORTED_LANGUAGES.index("en")
-        )
-        source_lang = [code for code, name in LANGUAGE_NAMES.items() if name == source_lang_name][0]
+def get_api_url() -> str:
+    if os.getenv("API_URL"):
+        return os.environ["API_URL"]
+    try:
+        return st.secrets["API_URL"]
+    except Exception:  # No secrets file, or no such secret
+        return "http://localhost:8000"
+
+
+def main():
+    st.set_page_config(page_title="IndiaTranslate", page_icon="🚂", layout="wide")
+    st.markdown(
+        """<style>
+        header[data-testid="stHeader"], footer { display: none; }
+        .block-container { padding: 0 !important; max-width: none !important; }
+        .stApp iframe { display: block; width: 100%; height: 100dvh; border: 0; }
+        </style>""",
+        unsafe_allow_html=True,
+    )
+    page = build_page(get_api_url())
+    if hasattr(st, "iframe"):  # Replaces components.html in newer versions
+        st.iframe(page, height=800)
     else:
-        source_lang = None
-        st.info("🔍 Auto-detection enabled")
-    
-    # Input text
-    input_text = st.text_area(
-        "Enter text to translate",
-        height=200,
-        placeholder="Type or paste your text here..."
-    )
+        import streamlit.components.v1 as components
 
-with col2:
-    st.subheader("🎯 Output")
-    
-    # Target language selection
-    target_lang_name = st.selectbox(
-        "Target Language",
-        options=[LANGUAGE_NAMES.get(code, code) for code in SUPPORTED_LANGUAGES],
-        index=SUPPORTED_LANGUAGES.index("hi")
-    )
-    target_lang = [code for code, name in LANGUAGE_NAMES.items() if name == target_lang_name][0]
-    
-    # Output placeholder
-    output_placeholder = st.empty()
+        components.html(page, height=800, scrolling=True)
 
-# Translate button
-st.divider()
-col_btn1, col_btn2, col_btn3 = st.columns([1, 1, 1])
 
-with col_btn2:
-    translate_button = st.button("🔄 Translate", use_container_width=True, type="primary")
-
-# Translation logic
-if translate_button:
-    if not input_text.strip():
-        st.error("Please enter text to translate")
-    else:
-        with st.spinner("Translating..."):
-            try:
-                # Call API
-                response = requests.post(
-                    f"{api_url}/translate",
-                    json={
-                        "text": input_text,
-                        "source_lang": source_lang,
-                        "target_lang": target_lang,
-                        "auto_detect": auto_detect
-                    },
-                    timeout=30
-                )
-                
-                if response.status_code == 200:
-                    result = response.json()
-                    
-                    # Display translation
-                    with output_placeholder.container():
-                        st.markdown(
-                            f'<div class="translation-box">{result["translated_text"]}</div>',
-                            unsafe_allow_html=True
-                        )
-                        
-                        # Metadata
-                        st.caption(
-                            f"🔤 {LANGUAGE_NAMES.get(result['source_lang'], result['source_lang'])} → "
-                            f"{LANGUAGE_NAMES.get(result['target_lang'], result['target_lang'])} | "
-                            f"Method: {result.get('method', 'N/A')}"
-                        )
-                    
-                    # Add to history
-                    st.session_state.history.insert(0, {
-                        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                        "input": input_text[:100] + "..." if len(input_text) > 100 else input_text,
-                        "output": result["translated_text"][:100] + "..." if len(result["translated_text"]) > 100 else result["translated_text"],
-                        "source": result["source_lang"],
-                        "target": result["target_lang"],
-                        "method": result.get("method", "N/A")
-                    })
-                    
-                    # Keep only last 10 items
-                    st.session_state.history = st.session_state.history[:10]
-                    
-                    st.success("Translation completed!")
-                    
-                else:
-                    st.error(f"Translation failed: {response.json().get('detail', 'Unknown error')}")
-                    
-            except requests.exceptions.Timeout:
-                st.error("Translation timeout. Please try again.")
-            except requests.exceptions.ConnectionError:
-                st.error("Cannot connect to API. Make sure the backend is running.")
-            except Exception as e:
-                st.error(f"Error: {e}")
-
-# Translation history
-if st.session_state.history:
-    st.divider()
-    st.subheader("📜 Translation History")
-    
-    for idx, item in enumerate(st.session_state.history):
-        with st.expander(f"{item['timestamp']} - {LANGUAGE_NAMES.get(item['source'], item['source'])} → {LANGUAGE_NAMES.get(item['target'], item['target'])}"):
-            st.markdown(f"**Input:** {item['input']}")
-            st.markdown(f"**Output:** {item['output']}")
-            st.caption(f"Method: {item['method']}")
-
-# Footer
-st.divider()
-st.markdown(
-    """
-    <div style='text-align: center; color: #666; padding: 2rem;'>
-        <p>Built with ❤️ using HuggingFace Transformers, FastAPI, and Streamlit</p>
-        <p>Supports: Hindi, Bengali, Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam, Punjabi, Urdu, Odia, Assamese, Sanskrit, English</p>
-    </div>
-    """,
-    unsafe_allow_html=True
-)
+if __name__ == "__main__":
+    main()
