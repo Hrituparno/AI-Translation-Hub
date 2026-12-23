@@ -16,7 +16,7 @@ def test_translations():
     """Test various translation scenarios."""
     
     print("=" * 60)
-    print(f"Translation Quality Test")
+    print("Translation Quality Test")
     print(f"Using NLLB Model: {USE_NLLB_MODEL}")
     print("=" * 60)
     
@@ -88,7 +88,7 @@ def test_translations():
     
     # Memory stats
     memory_stats = translation_engine.model_manager.get_memory_stats()
-    print(f"\nMemory Stats:")
+    print("\nMemory Stats:")
     print(f"  Models loaded: {memory_stats['loaded_models']}")
     print(f"  Model names: {memory_stats['model_names']}")
 
