@@ -1,8 +1,16 @@
 # IndiaTranslate
 
+[![Tests](https://github.com/Hrituparno/AI-Translation-Hub/actions/workflows/tests.yml/badge.svg)](https://github.com/Hrituparno/AI-Translation-Hub/actions/workflows/tests.yml)
+
 Learn and translate 13 Indian languages. Short, game-like lessons follow a railway line
 from station to station, and an AI translator turns what you look up into cards you can
 practise.
+
+**[Try it live](https://ai-translation-hub.onrender.com).** The free server sleeps when idle, so the
+first visit can take about a minute. It is too small for the translation models, so there the
+translator knows only the lesson phrases. Run it yourself for free-text translation.
+
+![Hindi lessons as stops on a railway line](docs/lessons.jpg)
 
 **Languages:** Hindi, Bengali, Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam,
 Punjabi, Urdu, Odia, Assamese and Sanskrit, all from English.

@@ -1,0 +1,28 @@
+name: Tests
+
+on:
+  push:
+    branches: [main, "fix/**", "feat/**", "chore/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # Models are never downloaded here, so torch and transformers aren't installed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install fastapi "uvicorn[standard]" pydantic psutil streamlit requests httpx pytest
+      - name: Engine and API
+        run: python -m pytest -q
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Lessons and course content
+        run: node --test "tests/web/*.test.js"
